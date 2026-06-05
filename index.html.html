@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard de Retención de Talento</title>
+    <!-- Cargar Bootstrap para el diseño estructurado -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <!-- Cargar Chart.js para los gráficos -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Cargar SheetJS para leer el Excel localmente -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { background-color: #f4f6f9; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .card { border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.05); margin-bottom: 20px; border: none; }
+        .card-header { background-color: #fff; font-weight: bold; border-bottom: 1px solid #eee; color: #333; }
+        .chart-container { position: relative; height: 300px; width: 100%; padding: 10px; }
+        .kpi-number { font-size: 3.5rem; font-weight: 800; color: #e74c3c; text-align: center; margin-top: 40px; }
+        .kpi-subtitle { text-align: center; color: #7f8c8d; font-size: 1.1rem; }
+        .filtros-box { background-color: #ffffff; padding: 15px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+    </style>
+</head>
+<body>
+
+<div class="container mt-4">
+    <h2 class="mb-4 text-center">📊 Dashboard Interactivo de Rotación de Personal</h2>
+    
+    <!-- Zona de carga del archivo -->
+    <div class="card mb-4">
+        <div class="card-body text-center">
+            <h5 class="card-title">Sube tu archivo Excel aquí</h5>
+            <input type="file" id="upload-excel" accept=".xlsx, .xls" class="form-control w-50 mx-auto mt-3">
+        </div>
+    </div>
+
+    <!-- Zona de Filtros (Oculta hasta cargar archivo) -->
+    <div class="row mb-4 filtros-box" id="seccion-filtros" style="display: none;">
+        <div class="col-md-6">
+            <label for="filtro-zona" class="form-label fw-bold text-primary">Filtrar por Zona:</label>
+            <select id="filtro-zona" class="form-select">
+                <option value="TODOS">Todas las Zonas</option>
+            </select>
+        </div>
+        <div class="col-md-6">
+            <label for="filtro-mes" class="form-label fw-bold text-primary">Filtrar por Mes:</label>
+            <select id="filtro-mes" class="form-select">
+                <option value="TODOS">Todos los Meses</option>
+            </select>
+        </div>
+    </div>
+
+    <!-- Fila 1 de Indicadores -->
+    <div class="row">
+        <div class="col-md-4">
+            <div class="card">
+                <div class="card-header">1. Tasa de Rotación General</div>
+                <div class="card-body chart-container">
+                    <div id="kpi-rotacion" class="kpi-number">0%</div>
+                    <div class="kpi-subtitle">del personal analizado</div>
+                    <canvas id="chart-activos-cesados" style="max-height: 150px; margin-top: 20px;"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-8">
+            <div class="card">
+                <div class="card-header">2. Mortalidad Temprana (Tiempo de Permanencia)</div>
+                <div class="card-body chart-container">
+                    <canvas id="chart-permanencia"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fila 2 de Indicadores -->
+    <div class="row">
+        <div class="col-md-12">
+            <div class="card">
+                <div class="card-header">3. Top 5 Motivos Reales de Cese</div>
+                <div class="card-body chart-container">
+                    <canvas id="chart-motivos"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Fila 3 de Indicadores -->
+    <div class="row">
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">4. Fuga Localizada (Ceses por Zona)</div>
+                <div class="card-body chart-container">
+                    <canvas id="chart-zona"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <div class="col-md-6">
+            <div class="card">
+                <div class="card-header">5. Perfil de Riesgo (Ceses por Edad)</div>
+                <div class="card-body chart-container">
+                    <canvas id="chart-edad"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let charts = {};
+    let datosGlobales = []; // Aquí guardaremos los datos originales del Excel
+
+    // Evento al cargar el archivo
+    document.getElementById('upload-excel').addEventListener('change', function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const data = new Uint8Array(e.target.result);
+            const workbook = XLSX.read(data, {type: 'array'});
+            
+            const firstSheetName = workbook.SheetNames[0];
+            const worksheet = workbook.Sheets[firstSheetName];
+            
+            // Convertir Excel a JSON y guardar en variable global
+            datosGlobales = XLSX.utils.sheet_to_json(worksheet);
+            
+            // Poblar los filtros y mostrar la sección
+            llenarFiltrosDinámicos(datosGlobales);
+            document.getElementById('seccion-filtros').style.display = 'flex';
+
+            // Procesar datos por primera vez (sin filtros)
+            procesarDatos(datosGlobales);
+        };
+        reader.readAsArrayBuffer(file);
+    });
+
+    // Eventos cuando el usuario cambia un filtro
+    document.getElementById('filtro-zona').addEventListener('change', aplicarFiltros);
+    document.getElementById('filtro-mes').addEventListener('change', aplicarFiltros);
+
+    // Función para obtener valores únicos y llenar los desplegables
+    function llenarFiltrosDinámicos(datos) {
+        // Extraer valores únicos ignorando vacíos
+        const zonasUnicas = [...new Set(datos.map(d => d.ZONA).filter(z => z))].sort();
+        const mesesUnicos = [...new Set(datos.map(d => d.MES).filter(m => m))].sort();
+
+        const selectZona = document.getElementById('filtro-zona');
+        const selectMes = document.getElementById('filtro-mes');
+
+        // Limpiar opciones previas manteniendo "TODOS"
+        selectZona.innerHTML = '<option value="TODOS">Todas las Zonas</option>';
+        selectMes.innerHTML = '<option value="TODOS">Todos los Meses</option>';
+
+        zonasUnicas.forEach(zona => {
+            selectZona.innerHTML += `<option value="${zona}">${zona}</option>`;
+        });
+
+        mesesUnicos.forEach(mes => {
+            selectMes.innerHTML += `<option value="${mes}">${mes}</option>`;
+        });
+    }
+
+    // Función que filtra los datos según lo seleccionado y actualiza gráficos
+    function aplicarFiltros() {
+        const zonaSeleccionada = document.getElementById('filtro-zona').value;
+        const mesSeleccionado = document.getElementById('filtro-mes').value;
+
+        // Partimos siempre de los datos originales completos
+        let datosFiltrados = datosGlobales;
+
+        if (zonaSeleccionada !== "TODOS") {
+            datosFiltrados = datosFiltrados.filter(d => d.ZONA === zonaSeleccionada);
+        }
+
+        if (mesSeleccionado !== "TODOS") {
+            datosFiltrados = datosFiltrados.filter(d => d.MES === mesSeleccionado);
+        }
+
+        // Reprocesar los gráficos con la información ya filtrada
+        procesarDatos(datosFiltrados);
+    }
+
+    // Función central que calcula KPIs y dibuja gráficos
+    function procesarDatos(datos) {
+        const total = datos.length;
+        const cesados = datos.filter(d => d.ESTADO && d.ESTADO.toString().toUpperCase() === 'CESADO');
+        const activos = datos.filter(d => d.ESTADO && d.ESTADO.toString().toUpperCase() === 'ACTIVO');
+
+        // 1. Tasa de Rotación General
+        const tasa = total > 0 ? ((cesados.length / total) * 100).toFixed(1) : 0;
+        document.getElementById('kpi-rotacion').innerText = tasa + '%';
+        
+        crearGrafico('chart-activos-cesados', 'doughnut', 
+            ['Cesados', 'Activos'], 
+            [cesados.length, activos.length], 
+            'Distribución Actual', ['#e74c3c', '#2ecc71']);
+
+        // Si no hay datos después de filtrar, limpiar los demás gráficos y salir
+        if (cesados.length === 0) {
+            ['chart-permanencia', 'chart-motivos', 'chart-zona', 'chart-edad'].forEach(id => {
+                if(charts[id]) charts[id].destroy();
+            });
+            return;
+        }
+
+        // 2. Mortalidad Temprana (Permanencia)
+        const permanencia = contarFrecuencias(cesados, 'PERMANENCIA');
+        crearGrafico('chart-permanencia', 'bar', Object.keys(permanencia), Object.values(permanencia), 'Cantidad de Ceses', ['#3498db']);
+
+        // 3. Top 5 Motivos
+        const motivos = contarFrecuencias(cesados, 'MOTIVO REAL DE CESE');
+        const topMotivos = Object.entries(motivos)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 5);
+        
+        crearGrafico('chart-motivos', 'bar', 
+            topMotivos.map(m => m[0]), 
+            topMotivos.map(m => m[1]), 
+            'Cantidad de Ceses por Motivo', ['#9b59b6'], true); 
+
+        // 4. Rotación por Zona
+        const zonas = contarFrecuencias(cesados, 'ZONA');
+        crearGrafico('chart-zona', 'pie', Object.keys(zonas), Object.values(zonas), 'Ceses', ['#f1c40f', '#e67e22', '#e74c3c', '#34495e']);
+
+        // 5. Perfil Demográfico (Edad)
+        const edades = contarFrecuencias(cesados, 'EDAD');
+        const edadesOrdenadas = Object.keys(edades).sort((a,b) => Number(a) - Number(b));
+        crearGrafico('chart-edad', 'line', edadesOrdenadas, edadesOrdenadas.map(k => edades[k]), 'Ceses por Edad', ['#1abc9c']);
+    }
+
+    // Función auxiliar
+    function contarFrecuencias(arr, clave) {
+        return arr.reduce((contador, obj) => {
+            const valor = obj[clave] || 'No Registrado';
+            contador[valor] = (contador[valor] || 0) + 1;
+            return contador;
+        }, {});
+    }
+
+    // Renderizador de Chart.js
+    function crearGrafico(canvasId, tipo, etiquetas, datos, titulo, colores, horizontal = false) {
+        const ctx = document.getElementById(canvasId).getContext('2d');
+        
+        if (charts[canvasId]) {
+            charts[canvasId].destroy();
+        }
+
+        const config = {
+            type: tipo,
+            data: {
+                labels: etiquetas,
+                datasets: [{
+                    label: titulo,
+                    data: datos,
+                    backgroundColor: colores.length === 1 ? colores[0] : colores,
+                    borderColor: colores.length === 1 ? colores[0] : colores,
+                    borderWidth: 1,
+                    fill: tipo === 'line' ? false : true
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                indexAxis: horizontal ? 'y' : 'x',
+                plugins: {
+                    legend: {
+                        display: tipo === 'pie' || tipo === 'doughnut'
+                    }
+                }
+            }
+        };
+
+        charts[canvasId] = new Chart(ctx, config);
+    }
+</script>
+</body>
+</html>
